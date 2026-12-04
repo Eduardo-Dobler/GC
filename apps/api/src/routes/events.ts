@@ -18,11 +18,10 @@ import { toPublicUser } from '../services/public-user';
 
 function toEventView(database: DemoDatabase, userId: string, event: CommunityEvent): EventView {
   const creator = database.users.find((candidate) => candidate.id === event.createdBy);
-  if (!creator) throw new ApiError(500, 'INVALID_DATA', 'Criador do evento não encontrado.');
   const participants = database.eventParticipants.filter((item) => item.eventId === event.id);
   return {
     ...event,
-    creator: toPublicUser(database, creator),
+    creator: creator ? toPublicUser(database, creator) : null,
     attendance: {
       going: participants.filter((item) => item.status === 'going').length,
       notGoing: participants.filter((item) => item.status === 'not_going').length,

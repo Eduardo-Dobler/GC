@@ -44,9 +44,10 @@ export function DirectMessagesPage() {
   async function createConversation() {
     setCreating(true);
     try {
-      const created = await api.post<(DirectThreadView & { pendingRequests?: number }) | { pending: true }>('/direct-threads', { participantIds: selectedMembers, name: conversationName.trim() || undefined });
+      const created = await api.post<(DirectThreadView & { pendingRequests?: number; created?: boolean }) | { pending: true }>('/direct-threads', { participantIds: selectedMembers, name: conversationName.trim() || undefined });
       if ('pending' in created) { setCreateOpen(false); notify('Solicitação enviada. Aguarde a resposta do destinatário.', 'success'); navigate('/solicitacoes'); return; }
-      if (created.pendingRequests) notify('Conversa criada. Pessoas de cargo superior aguardam aceitação.', 'success');
+      if (created.pendingRequests) notify('Conversa criada. Há solicitações pendentes.', 'success');
+      else if (created.created) notify('Conversa criada.', 'success');
       setThreads((current) => [created, ...current.filter((thread) => thread.id !== created.id)]);
       setCreateOpen(false);
       navigate(`/mensagens/${created.id}`);
@@ -96,6 +97,7 @@ export function DirectMessagesPage() {
     try {
       const created = await api.post<DirectMessageView & { automaticReplies?: DirectMessageView[] }>(`/direct-threads/${selectedId}/messages`, { content });
       const additions = [created, ...(created.automaticReplies ?? [])];
+      notify('Mensagem enviada.', 'success');
       const latest = additions[additions.length - 1]!;
       setConversation((current) => current?.id === selectedId ? { ...current, messages: [...current.messages, ...additions] } : current);
       setThreads((current) => current.map((thread) => thread.id === selectedId ? { ...thread, updatedAt: latest.createdAt, latestMessage: latest } : thread));

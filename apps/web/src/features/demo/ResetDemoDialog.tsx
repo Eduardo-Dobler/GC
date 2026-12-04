@@ -4,9 +4,11 @@ import { api } from '../../api/client';
 import { useAuth } from '../../auth/AuthProvider';
 import { Button } from '../../components/Button';
 import { Modal } from '../../components/Modal';
+import { useToast } from '../../components/ToastProvider';
 
 export function ResetDemoDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { clearSession } = useAuth();
+  const notify = useToast();
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,6 +23,7 @@ export function ResetDemoDialog({ open, onClose }: { open: boolean; onClose: () 
     try {
       await api.post<{ restored: true }>('/demo/reset', { confirmation });
       clearSession();
+      notify('Demonstração restaurada.', 'success');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Não foi possível restaurar a demonstração.');
     } finally { setBusy(false); }

@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { createTestApp } from './test-app';
+import { createTestApp, validEventInput } from './test-app';
 
 describe('autenticação local', () => {
   it('invalida o token depois que a pessoa encerra a sessão', async () => {
@@ -18,13 +19,50 @@ describe('autenticação local', () => {
     await request(context.app).get('/api/auth/me').set('Authorization', `Bearer ${token}`).expect(401);
   });
 
-  it('sempre cadastra uma conta nova como membro e impede e-mail repetido', async () => {
+  it('cadastra uma conta nova como membro quando há um dono e impede e-mail repetido', async () => {
     const context = await createTestApp();
     const body = { name: 'Novo Membro', email: 'novo@gc.local', password: 'senha123' };
     const created = await request(context.app).post('/api/auth/register').send(body).expect(201);
     expect(created.body.data.user.role.id).toBe('role-member');
     expect(created.body.data.user.email).toBe('novo@gc.local');
     await request(context.app).post('/api/auth/register').send(body).expect(409);
+  });
+
+  it('exige a senha para excluir os dados da conta e encerrar todas as sessões', async () => {
+    const { app, dataPath } = await createTestApp();
+    const account = { name: 'Conta Temporária', email: 'temporaria@gc.local', password: 'senha123' };
+    const { body } = await request(app).post('/api/auth/register').send(account).expect(201);
+    const { token, user } = body.data;
+    const second = await request(app).post('/api/auth/login').send(account).expect(200);
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).post('/api/notes').set(auth).send({ title: 'Nota pessoal' }).expect(201);
+
+    await request(app).delete('/api/auth/me').set(auth).send({ password: 'errada' }).expect(403);
+    await request(app).get('/api/notes').set(auth).expect(200);
+    await request(app).delete('/api/auth/me').set(auth).send({ password: account.password }).expect(204);
+
+    const data = JSON.parse(await readFile(dataPath, 'utf8'));
+    expect(data.users.some((item: { id: string }) => item.id === user.id)).toBe(false);
+    expect(data.notes.some((item: { userId: string }) => item.userId === user.id)).toBe(false);
+    await request(app).get('/api/auth/me').set(auth).expect(401);
+    await request(app).get('/api/auth/me').set('Authorization', `Bearer ${second.body.data.token}`).expect(401);
+    await request(app).post('/api/auth/login').send(account).expect(401);
+    await request(app).post('/api/auth/register').send(account).expect(201);
+  });
+
+  it('preserva eventos e transfere a comunidade ao excluir seu dono', async () => {
+    const { app, store } = await createTestApp();
+    const { body } = await request(app).post('/api/auth/login').send({ email: 'carlos@gc.local', password: 'demo123' }).expect(200);
+    const ownerId = body.data.user.id as string;
+    const other = store.snapshot().users.find(user => user.id !== ownerId)!;
+    const auth = { Authorization: `Bearer ${body.data.token}` };
+    await request(app).post('/api/events').set(auth).send(validEventInput()).expect(201);
+    await request(app).delete('/api/auth/me').set(auth).send({ password: 'demo123' }).expect(204);
+
+    expect(store.snapshot().users.find(user => user.id === other.id)?.roleId).toBe('role-owner');
+    const login = await request(app).post('/api/auth/login').send({ email: other.email, password: 'demo123' }).expect(200);
+    const events = await request(app).get('/api/events?period=all').set('Authorization', `Bearer ${login.body.data.token}`).expect(200);
+    expect(events.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ createdBy: ownerId, creator: null })]));
   });
 
   it('protege rotas sem sessão e devolve erros de validação em português', async () => {

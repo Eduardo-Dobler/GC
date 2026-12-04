@@ -202,6 +202,8 @@ export const loginInput = z.object({
   password: z.string().min(1, 'Informe sua senha.'),
 });
 
+export const deleteAccountInput = loginInput.pick({ password: true }).strict();
+
 export const registerInput = z.object({
   name: z.string().trim().min(3, 'Informe pelo menos 3 caracteres.').max(60),
   email: z.string().trim().toLowerCase().email('Informe um e-mail válido.'),

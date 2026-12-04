@@ -65,7 +65,7 @@ export function directMessagesRouter(store: JsonStore, sessions: SessionStore): 
     const thread = database.directThreads.find(candidate => candidate.id === id);
     const requests = database.accessRequests?.filter(item => requestIds.includes(item.id)) ?? [];
     if (!thread) { response.status(202).json({ data: { pending: true, requests } }); return; }
-    response.status(created ? 201 : 200).json({ data: { ...toThreadView(database, userId, thread), pendingRequests: requests.length } });
+    response.status(created ? 201 : 200).json({ data: { ...toThreadView(database, userId, thread), pendingRequests: requests.length, created } });
   });
 
   router.get('/direct-threads/:threadId/messages', (request, response) => {

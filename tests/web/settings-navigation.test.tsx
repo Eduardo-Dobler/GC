@@ -12,6 +12,7 @@ afterEach(() => { vi.unstubAllGlobals(); document.body.style.overflow = ''; });
 function settingsMock(failSave = false) {
   const state = { user: structuredClone(memberUser), preferences: structuredClone(DEFAULT_USER_PREFERENCES) as UserPreferences };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/auth/me' && init?.method === 'DELETE') return new Response(null, { status: 204 });
     if (url === '/api/auth/me') return Response.json({ data: { user: state.user, permissions: state.user.role.permissions, preferences: state.preferences } });
     if (url === '/api/settings' && init?.method === 'PATCH') {
       if (failSave) return Response.json({ error: { code: 'SAVE_FAILED', message: 'Não foi possível gravar agora.' } }, { status: 500 });
@@ -45,6 +46,28 @@ it('salva mensagem automática personalizada, perfil e preferências pela págin
   expect(JSON.parse(String(save[1]!.body))).toMatchObject({ profile: { name: 'Pedro da turma', status: 'away', statusMessage: 'Em aula 📚' }, preferences: { autoReply: { enabled: true, message: 'Estou na aula. Respondo no intervalo!' }, sendOnEnter: true } });
   expect(state.preferences.sendOnEnter).toBe(true);
   expect(screen.getByLabelText('Nome de exibição')).toHaveValue('Pedro da turma');
+});
+
+it('confirma a exclusão em Configurações e mantém o aviso ao voltar para a tela de entrada', async () => {
+  const { fetchMock } = settingsMock();
+  render(<App initialPath="/configuracoes" />);
+
+  const trigger = await screen.findByRole('button', { name: 'Deletar Conta' });
+  await userEvent.click(trigger);
+  expect(screen.getByRole('button', { name: 'Confirmar exclusão' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(trigger).toHaveFocus();
+
+  await userEvent.click(trigger);
+  await userEvent.type(screen.getByLabelText('Senha atual'), 'senha123');
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmar exclusão' }));
+  expect(await screen.findByText('Conta excluída com sucesso.')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Configurações' })).not.toBeInTheDocument();
+  expect(localStorage.getItem('gc_demo_token')).toBeNull();
+  expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', expect.objectContaining({
+    method: 'DELETE',
+    body: JSON.stringify({ password: 'senha123' }),
+  }));
 });
 
 it('exibe falha de gravação e mantém o rascunho para nova tentativa', async () => {

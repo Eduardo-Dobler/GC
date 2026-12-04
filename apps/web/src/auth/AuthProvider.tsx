@@ -1,6 +1,7 @@
 import { DEFAULT_USER_PREFERENCES, type Community, type Permission, type PublicUser, type UserPreferences, type SettingsUpdate, type SettingsView } from '@gc/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, TOKEN_KEY, COMMUNITY_KEY } from '../api/client';
+import { useToast } from '../components/ToastProvider';
 
 interface AuthPayload {
   preferences?: UserPreferences;
@@ -34,6 +35,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (values: RegisterValues) => Promise<void>;
   logout: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
   refreshUser: () => Promise<void>;
   clearSession: () => void;
 }
@@ -41,6 +43,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const notify = useToast();
   const [preferences, setPreferences] = useState<UserPreferences>(() => structuredClone(DEFAULT_USER_PREFERENCES));
   const [activeCommunity, setActiveCommunity] = useState<Community | null>(null);
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -106,7 +109,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(async (values: RegisterValues) => {
     applyAuth(await api.post<AuthPayload>('/auth/register', values));
-  }, [applyAuth]);
+    notify('Conta cadastrada com sucesso.', 'success');
+  }, [applyAuth, notify]);
+
+  const deleteAccount = useCallback(async (password: string) => {
+    await api.delete('/auth/me', { password });
+    clearSession();
+    notify('Conta excluída com sucesso.', 'success');
+  }, [clearSession, notify]);
 
   const logout = useCallback(async () => {
     try {
@@ -127,8 +137,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(() => ({
-    preferences, saveSettings, activeCommunity, switchCommunity, user, permissions, loading, login, register, logout, refreshUser, clearSession,
-  }), [preferences, saveSettings, activeCommunity, switchCommunity, user, permissions, loading, login, register, logout, refreshUser, clearSession]);
+    preferences, saveSettings, activeCommunity, switchCommunity, user, permissions, loading, login, register, logout, deleteAccount, refreshUser, clearSession,
+  }), [preferences, saveSettings, activeCommunity, switchCommunity, user, permissions, loading, login, register, logout, deleteAccount, refreshUser, clearSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

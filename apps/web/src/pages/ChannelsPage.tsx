@@ -44,6 +44,7 @@ export function ChannelsPage() {
     setCreating(true);
     try {
       const created = await api.post<ChannelWithAccess>('/channels', { name: channelName, description: channelDescription, type: channelType, allowedUserIds: channelType === 'private' ? allowedUsers : [] });
+      notify('Canal criado.', 'success');
       setChannels((current) => [...current, created].sort((a, b) => a.order - b.order)); setCreateOpen(false); setSelectedId(created.id); setConversation(null); navigate(`/canais/${created.id}`);
     } catch (caught) { notify(caught instanceof Error ? caught.message : 'Não foi possível criar o canal.', 'error'); }
     finally { setCreating(false); }
@@ -87,6 +88,7 @@ export function ChannelsPage() {
     try {
       const created = await api.post<MessageView>(`/channels/${selectedId}/messages`, { content });
       setConversation((current) => current ? { ...current, messages: [...current.messages, created] } : current);
+      notify('Mensagem enviada.', 'success');
     } catch (caught) {
       notify(caught instanceof Error ? caught.message : 'Não foi possível enviar a mensagem.', 'error');
       throw caught;

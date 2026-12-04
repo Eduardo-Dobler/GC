@@ -280,7 +280,7 @@ export interface MemberView extends PublicUser {
 }
 
 export interface EventView extends CommunityEvent {
-  creator: PublicUser;
+  creator: PublicUser | null;
   attendance: {
     going: number;
     notGoing: number;
