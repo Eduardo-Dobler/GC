@@ -60777,6 +60777,7 @@ var loginInput = external_exports.object({
   email: external_exports.string().trim().toLowerCase().email("Informe um e-mail v\xE1lido."),
   password: external_exports.string().min(1, "Informe sua senha.")
 });
+var deleteAccountInput = loginInput.pick({ password: true }).strict();
 var registerInput = external_exports.object({
   name: external_exports.string().trim().min(3, "Informe pelo menos 3 caracteres.").max(60),
   email: external_exports.string().trim().toLowerCase().email("Informe um e-mail v\xE1lido."),
@@ -61234,6 +61235,80 @@ function verifyPassword(password, salt, hash) {
   }
 }
 
+// apps/api/src/services/delete-account.ts
+function removeCommunityRecords(records, userId) {
+  records.messages = records.messages.filter((message) => message.authorId !== userId);
+  records.eventParticipants = records.eventParticipants.filter((participant) => participant.userId !== userId);
+  records.invites = records.invites.filter((invite) => invite.createdBy !== userId);
+  records.auditLogs = records.auditLogs.filter((log) => log.actorId !== userId && log.targetId !== userId);
+  for (const channel of records.channels) {
+    if (channel.createdBy === userId) delete channel.createdBy;
+    channel.allowedUserIds = channel.allowedUserIds?.filter((id) => id !== userId);
+  }
+  for (const event of records.events) {
+    event.invitedUserIds = event.invitedUserIds.filter((id) => id !== userId);
+  }
+}
+function deleteAccount(database, userId) {
+  const user = database.users.find((candidate) => candidate.id === userId);
+  const activeIds = new Set(database.users.filter((candidate) => candidate.id !== userId && candidate.memberStatus === "active").map((candidate) => candidate.id));
+  const spaces = new Map(database.communitySpaces?.map((space) => [space.community.id, space]));
+  const removedCommunityIds = /* @__PURE__ */ new Set();
+  removeCommunityRecords(database, userId);
+  for (const entry of database.communityDirectory ?? []) {
+    const wasMember = entry.memberIds.includes(userId);
+    if (entry.community.id !== database.community.id && (wasMember || entry.createdBy === userId) && !spaces.has(entry.community.id)) {
+      spaces.set(entry.community.id, spaceFor(database, entry.community.id));
+    }
+    entry.memberIds = entry.memberIds.filter((id) => id !== userId);
+  }
+  for (const space of spaces.values()) {
+    removeCommunityRecords(space, userId);
+    const deletedMembership = space.memberships.find((member) => member.userId === userId);
+    space.memberships = space.memberships.filter((member) => member.userId !== userId);
+    if (!space.memberships.length && deletedMembership) {
+      removedCommunityIds.add(space.community.id);
+    } else if (deletedMembership?.roleId === "role-owner") {
+      const successor = space.memberships.find((member) => member.memberStatus === "active" && activeIds.has(member.userId)) ?? space.memberships[0];
+      if (successor) successor.roleId = "role-owner";
+    }
+  }
+  const primary = database.communityDirectory?.find((entry) => entry.community.id === database.community.id);
+  const primarySuccessor = database.users.find(
+    (candidate) => activeIds.has(candidate.id) && (!primary || primary.memberIds.includes(candidate.id)) && (database.primaryMemberStatuses?.[candidate.id] ?? "active") === "active"
+  );
+  if (user.roleId === "role-owner" && primarySuccessor) primarySuccessor.roleId = "role-owner";
+  if (database.communitySpaces || spaces.size) {
+    database.communitySpaces = [...spaces.values()].filter((space) => !removedCommunityIds.has(space.community.id));
+  }
+  database.communityDirectory = database.communityDirectory?.filter((entry) => !removedCommunityIds.has(entry.community.id));
+  for (const entry of database.communityDirectory ?? []) {
+    if (entry.createdBy !== userId) continue;
+    const owner = spaces.get(entry.community.id)?.memberships.find((member) => member.roleId === "role-owner");
+    entry.createdBy = owner?.userId ?? (entry === primary ? primarySuccessor?.id : entry.memberIds[0]) ?? entry.community.id;
+  }
+  const demoAccountIds = database.demoAccountIds ?? database.users.slice(0, 5).map((candidate) => candidate.id);
+  database.users = database.users.filter((candidate) => candidate.id !== userId);
+  if (database.primaryMemberStatuses) delete database.primaryMemberStatuses[userId];
+  database.demoAccountIds = demoAccountIds.filter((id) => id !== userId);
+  database.userSettings = database.userSettings?.filter((settings) => settings.userId !== userId);
+  database.notes = database.notes?.filter((note) => note.userId !== userId);
+  const removedThreadIds = /* @__PURE__ */ new Set();
+  database.directThreads = database.directThreads.filter((thread) => {
+    thread.participantIds = thread.participantIds.filter((id) => id !== userId);
+    if (thread.participantIds.length >= 2) return true;
+    removedThreadIds.add(thread.id);
+    return false;
+  });
+  database.directMessages = database.directMessages.filter((message) => message.authorId !== userId && !removedThreadIds.has(message.threadId));
+  database.accessRequests = database.accessRequests?.filter(
+    (request) => request.requesterId !== userId && request.recipientId !== userId && !removedCommunityIds.has(request.communityId) && !(request.kind === "direct" && removedThreadIds.has(request.targetId))
+  );
+  for (const request of database.accessRequests ?? []) {
+    request.participantIds = request.participantIds.filter((id) => id !== userId);
+  }
+}
+
 // apps/api/src/routes/auth.ts
 function sessionData(database, userId, communityId) {
   const user = database.users.find((candidate) => candidate.id === userId);
@@ -61274,12 +61349,16 @@ function authRouter(store, sessions) {
         throw new ApiError(409, "EMAIL_IN_USE", "J\xE1 existe uma conta com este e-mail.");
       }
       const primary = draft.communityDirectory?.find((entry) => entry.community.id === draft.community.id);
-      primary?.memberIds.push(userId);
+      const hasOwner = draft.users.some((user2) => user2.roleId === "role-owner");
+      if (primary) {
+        primary.memberIds.push(userId);
+        if (!hasOwner) primary.createdBy = userId;
+      }
       draft.users.push({
         id: userId,
         name: input.name,
         email: input.email,
-        roleId: "role-member",
+        roleId: hasOwner ? "role-member" : "role-owner",
         bio: "Novo membro da comunidade.",
         avatarColor: "#64748b",
         status: "online",
@@ -61300,6 +61379,22 @@ function authRouter(store, sessions) {
     const user = database.users.find((candidate) => candidate.id === userId);
     if (!user || user.memberStatus !== "active") throw new ApiError(401, "AUTH_REQUIRED", "Entre novamente para continuar.");
     response.json({ data: sessionData(database, userId, request.header("X-Community-Id")) });
+  });
+  router.delete("/me", requireAuth(store, sessions, false), async (request, response) => {
+    const userId = authenticatedUserId(request);
+    const { password } = parseInput(deleteAccountInput, request.body);
+    await store.mutate((draft) => {
+      const user = draft.users.find((candidate) => candidate.id === userId);
+      if (!user || user.memberStatus !== "active") {
+        throw new ApiError(401, "AUTH_REQUIRED", "Sua sess\xE3o n\xE3o est\xE1 mais ativa. Entre novamente.");
+      }
+      if (!verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+        throw new ApiError(403, "INVALID_PASSWORD", "Senha incorreta.");
+      }
+      deleteAccount(draft, userId);
+    });
+    sessions.deleteUser(userId);
+    response.status(204).end();
   });
   router.post("/logout", requireAuth(store, sessions, false), (request, response) => {
     if (request.sessionToken) sessions.delete(request.sessionToken);
@@ -61535,7 +61630,7 @@ function directMessagesRouter(store, sessions) {
       response.status(202).json({ data: { pending: true, requests } });
       return;
     }
-    response.status(created ? 201 : 200).json({ data: { ...toThreadView(database, userId, thread), pendingRequests: requests.length } });
+    response.status(created ? 201 : 200).json({ data: { ...toThreadView(database, userId, thread), pendingRequests: requests.length, created } });
   });
   router.get("/direct-threads/:threadId/messages", (request, response) => {
     const userId = authenticatedUserId(request);
@@ -61585,11 +61680,10 @@ var import_node_crypto9 = require("node:crypto");
 var import_express7 = __toESM(require_express2(), 1);
 function toEventView(database, userId, event) {
   const creator = database.users.find((candidate) => candidate.id === event.createdBy);
-  if (!creator) throw new ApiError(500, "INVALID_DATA", "Criador do evento n\xE3o encontrado.");
   const participants = database.eventParticipants.filter((item) => item.eventId === event.id);
   return {
     ...event,
-    creator: toPublicUser(database, creator),
+    creator: creator ? toPublicUser(database, creator) : null,
     attendance: {
       going: participants.filter((item) => item.status === "going").length,
       notGoing: participants.filter((item) => item.status === "not_going").length,
