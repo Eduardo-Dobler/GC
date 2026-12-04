@@ -8,6 +8,7 @@ import { Avatar } from '../components/Avatar';
 import { Button } from '../components/Button';
 import { MemberPicker } from '../components/MemberPicker';
 import { Modal } from '../components/Modal';
+import { useToast } from '../components/ToastProvider';
 
 interface Directory {
   communities: CommunitySummary[];
@@ -16,6 +17,7 @@ interface Directory {
 }
 
 export function CommunitiesPage() {
+  const notify = useToast();
   const { user, activeCommunity, switchCommunity } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<Directory | null>(null);
@@ -55,6 +57,7 @@ export function CommunitiesPage() {
         category: String(form.get('category')), accent: '#ff6a00', memberIds: selected,
       });
       setOpen(false);
+      notify('Comunidade criada.', 'success');
       await enter(result.community.id);
     } catch (caught) { setFormError(caught instanceof Error ? caught.message : 'Não foi possível criar a comunidade.'); }
     finally { setBusy(false); }

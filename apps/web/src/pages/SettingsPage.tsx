@@ -7,6 +7,7 @@ import { prepareProfilePhoto } from '../components/profilePhoto';
 import { Button } from '../components/Button';
 import { useTheme } from '../components/ThemeProvider';
 import { useToast } from '../components/ToastProvider';
+import { DeleteAccountCard } from '../features/settings/DeleteAccountCard';
 
 const zoneLabels: Record<string, string> = {
   'America/Sao_Paulo': 'Brasília / São Paulo', 'America/Manaus': 'Manaus',
@@ -99,5 +100,6 @@ export function SettingsPage() {
       {error && <p className="form-error" role="alert">{error}</p>}
       <footer className="settings-save"><span>Perfil e preferências são salvos na sua conta.</span><div><Button variant="secondary" disabled={saving || photoBusy} onClick={() => { applySaved({ profile: user!, preferences }); setError(''); }}>Descartar alterações</Button><Button type="submit" disabled={saving || photoBusy}><Save size={17} />{saving ? 'Salvando...' : 'Salvar configurações'}</Button></div></footer>
     </form>
+    <DeleteAccountCard disabled={saving || photoBusy} />
   </section>;
 }

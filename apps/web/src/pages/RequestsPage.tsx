@@ -4,10 +4,12 @@ import { Link } from 'react-router-dom';
 import type { AccessRequestView } from '@gc/shared';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
+import { useToast } from '../components/ToastProvider';
 
 const labels = { pending: 'Pendente', ignored: 'Ignorada', accepted: 'Aceita', rejected: 'Recusada' };
 interface Requests { incoming: AccessRequestView[]; outgoing: AccessRequestView[] }
 export function RequestsPage() {
+  const notify = useToast();
   const [data, setData] = useState<Requests | null>(null);
   const [tab, setTab] = useState<'incoming' | 'outgoing'>('incoming');
   const [error, setError] = useState('');
@@ -16,7 +18,12 @@ export function RequestsPage() {
   useEffect(load, []);
   async function respond(id: string, action: 'accept' | 'reject' | 'ignore') {
     setBusy(id); setError('');
-    try { const saved = await api.patch<AccessRequestView>(`/requests/${id}`, { action }); setData(current => current ? { ...current, incoming: current.incoming.map(item => item.id === id ? saved : item) } : current); }
+    try {
+      const saved = await api.patch<AccessRequestView>(`/requests/${id}`, { action });
+      setData(current => current ? { ...current, incoming: current.incoming.map(item => item.id === id ? saved : item) } : current);
+      const message = { accept: 'Solicitação aceita.', reject: 'Solicitação recusada.', ignore: 'Solicitação ignorada.' }[action];
+      notify(message, 'success');
+    }
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível responder.'); }
     finally { setBusy(''); }
   }

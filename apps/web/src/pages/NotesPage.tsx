@@ -4,6 +4,7 @@ import type { PersonalNote } from '@gc/shared';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { useToast } from '../components/ToastProvider';
 import { NoteContent } from '../components/NoteContent';
 import { MapLocationPicker } from '../components/MapLocationPicker';
 
@@ -44,6 +45,7 @@ function NoteEditor({ note, busy, error, onSave }: { note?: PersonalNote; busy: 
 }
 
 export function NotesPage() {
+  const notify = useToast();
   const [notes, setNotes] = useState<PersonalNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -59,12 +61,18 @@ export function NotesPage() {
       const saved = existing ? await api.patch<PersonalNote>(`/notes/${existing.id}`, values) : await api.post<PersonalNote>('/notes', values);
       setNotes(current => [saved, ...current.filter(note => note.id !== saved.id)]);
       setEditing(null);
+      notify(existing ? 'Anotação atualizada.' : 'Anotação criada.', 'success');
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível salvar a anotação.'); }
     finally { setBusy(false); }
   }
   async function remove() {
     if (!deleting) return; setBusy(true); setError('');
-    try { await api.delete(`/notes/${deleting.id}`); setNotes(current => current.filter(note => note.id !== deleting.id)); setDeleting(null); }
+    try {
+      await api.delete(`/notes/${deleting.id}`);
+      setNotes(current => current.filter(note => note.id !== deleting.id));
+      setDeleting(null);
+      notify('Anotação excluída.', 'success');
+    }
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível excluir.'); }
     finally { setBusy(false); }
   }

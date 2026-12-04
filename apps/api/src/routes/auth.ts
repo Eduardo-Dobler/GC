@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { loginInput, registerInput } from '@gc/shared';
+import { deleteAccountInput, loginInput, registerInput } from '@gc/shared';
 import { Router } from 'express';
 import type { SessionStore } from '../auth/session-store';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { JsonStore } from '../db/json-store';
 import { authenticatedUserId, requireAuth } from '../middleware/auth';
 import { ApiError, parseInput } from '../middleware/errors';
-import { communitySummaries, findCommunity, publicUserForCommunity, userCommunities } from '../services/communities';
+import { communitySummaries, publicUserForCommunity, userCommunities } from '../services/communities';
+import { deleteAccount } from '../services/delete-account';
 import { userPreferences } from '../services/user-settings';
 
 function sessionData(database: ReturnType<JsonStore['snapshot']>, userId: string, communityId?: string) {
@@ -53,12 +54,16 @@ export function authRouter(store: JsonStore, sessions: SessionStore): Router {
         throw new ApiError(409, 'EMAIL_IN_USE', 'Já existe uma conta com este e-mail.');
       }
       const primary = draft.communityDirectory?.find(entry => entry.community.id === draft.community.id);
-      primary?.memberIds.push(userId);
+      const hasOwner = draft.users.some(user => user.roleId === 'role-owner');
+      if (primary) {
+        primary.memberIds.push(userId);
+        if (!hasOwner) primary.createdBy = userId;
+      }
       draft.users.push({
         id: userId,
         name: input.name,
         email: input.email,
-        roleId: 'role-member',
+        roleId: hasOwner ? 'role-member' : 'role-owner',
         bio: 'Novo membro da comunidade.',
         avatarColor: '#64748b',
         status: 'online',
@@ -80,6 +85,23 @@ export function authRouter(store: JsonStore, sessions: SessionStore): Router {
     const user = database.users.find((candidate) => candidate.id === userId);
     if (!user || user.memberStatus !== 'active') throw new ApiError(401, 'AUTH_REQUIRED', 'Entre novamente para continuar.');
     response.json({ data: sessionData(database, userId, request.header('X-Community-Id')) });
+  });
+
+  router.delete('/me', requireAuth(store, sessions, false), async (request, response) => {
+    const userId = authenticatedUserId(request);
+    const { password } = parseInput(deleteAccountInput, request.body);
+    await store.mutate((draft) => {
+      const user = draft.users.find(candidate => candidate.id === userId);
+      if (!user || user.memberStatus !== 'active') {
+        throw new ApiError(401, 'AUTH_REQUIRED', 'Sua sessão não está mais ativa. Entre novamente.');
+      }
+      if (!verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+        throw new ApiError(403, 'INVALID_PASSWORD', 'Senha incorreta.');
+      }
+      deleteAccount(draft, userId);
+    });
+    sessions.deleteUser(userId);
+    response.status(204).end();
   });
 
   router.post('/logout', requireAuth(store, sessions, false), (request, response) => {

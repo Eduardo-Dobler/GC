@@ -22,7 +22,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   async function toggleCompact() {
     if (savingSidebar) return;
     setSavingSidebar(true);
-    try { await saveSettings({ preferences: { compactSidebar: !preferences.compactSidebar } }); }
+    try {
+      await saveSettings({ preferences: { compactSidebar: !preferences.compactSidebar } });
+      notify('Preferência do menu salva.', 'success');
+    }
     catch (caught) { notify(caught instanceof Error ? caught.message : 'Não foi possível alterar o menu.', 'error'); }
     finally { setSavingSidebar(false); }
   }
